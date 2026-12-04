@@ -1,0 +1,18 @@
+{
+  "name": "daily-attendance-replica-auth",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "PILOT_AUTH", "class_name": "PilotAuthentication" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PilotAuthentication"] }],
+  "ratelimits": [{
+    "name": "AUTH_START_LIMITER",
+    "namespace_id": "51905472",
+    "simple": { "limit": 12, "period": 60 }
+  }]
+}

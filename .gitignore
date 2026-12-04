@@ -36,6 +36,9 @@ migrate_working_dir/
 # Local pilot configuration, attendance data, and release artifacts
 .env
 .env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
 testers.json
 *.db
 *.db-*

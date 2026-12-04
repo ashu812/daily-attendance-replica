@@ -31,3 +31,12 @@ Place the Node service behind an owner-managed HTTPS reverse proxy on the same h
     flutter build apk --release --target-platform android-arm64 --dart-define=DAILY_ATTENDANCE_AUTH_URL=https://attendance-qa.example.com
 
 Use the actual staging hostname and the Truecaller Android Client ID registered to the APK's package name and signing certificate. Old USB sessions must sign in again when switching to the staging endpoint. A dedicated original-app account with test data and no-charge access to Staff lets us compare both apps without going through trial billing.
+
+## Cloudflare-hosted pilot
+
+The Worker in `pilot/wrangler.jsonc` exposes the same sign-in endpoints over HTTPS. A SQLite-backed Durable Object stores one-time sign-in attempts and sessions. Keep the Truecaller Android client ID, a stable 64-character hexadecimal HMAC key, and the approved tester fingerprints in Cloudflare Worker secrets. The fingerprint list is a JSON array of lowercase HMAC-SHA256 digests of the full international-format phone numbers, including the leading `+`.
+
+    wrangler deploy --config pilot/wrangler.jsonc --secrets-file /path/to/private/pilot-secrets.json
+    node --test pilot/server.test.mjs pilot/hosted_auth.test.mjs
+
+Use `TRUECALLER_ANDROID_CLIENT_ID`, `DAILY_ATTENDANCE_TESTER_HMAC_KEY`, and `DAILY_ATTENDANCE_TESTER_FINGERPRINTS` as the secret names. Build the Android APK with the resulting HTTPS origin as `DAILY_ATTENDANCE_AUTH_URL`. Keep the package and signing certificate registered for the Truecaller pilot.
