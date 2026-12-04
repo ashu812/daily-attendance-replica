@@ -14,33 +14,50 @@ class CashbookPage extends StatefulWidget {
 class _CashbookPageState extends State<CashbookPage> {
   DateTime month = shiftMonth(DateTime.now(), 0);
   bool saving = false;
+  bool _sheetOpen = false;
+  ({int businessId, DateTime month, DateTime todayMonth})? _viewInputs;
+  WeakReference<List<CashEntry>>? _cashSource;
+  late ({
+    DateTime month,
+    DateTime lastMonth,
+    List<CashEntry> entries,
+    int income,
+    int expense,
+  })
+  _monthView;
   BookStore get store => widget.store;
 
   Future<void> open(CashKind kind, [CashEntry? original]) async {
-    if (saving) return;
+    if (saving || _sheetOpen) return;
     final theme = Theme.of(context);
-    final result = await sheet<(CashEntry, bool)>(
-      context,
-      Theme(
-        data: theme.copyWith(
-          inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-            floatingLabelStyle: const TextStyle(color: Color(0xff454751)),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Color(0xffbdbdbd)),
+    _sheetOpen = true;
+    final (CashEntry, bool)? result;
+    try {
+      result = await sheet<(CashEntry, bool)>(
+        context,
+        Theme(
+          data: theme.copyWith(
+            inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+              floatingLabelStyle: const TextStyle(color: Color(0xff454751)),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xffbdbdbd)),
+              ),
             ),
           ),
+          child: TransactionSheet(
+            businessId: store.selected.id,
+            startingKind: kind,
+            original: original,
+          ),
         ),
-        child: TransactionSheet(
-          businessId: store.selected.id,
-          startingKind: kind,
-          original: original,
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(20, 11, 20, 20),
-      bottomSafeArea: false,
-      motion: referenceSheetMotion,
-    );
+        padding: const EdgeInsets.fromLTRB(20, 11, 20, 20),
+        bottomSafeArea: false,
+        motion: referenceSheetMotion,
+      );
+    } finally {
+      _sheetOpen = false;
+    }
     if (result == null || !mounted) return;
     setState(() => saving = true);
     try {
@@ -48,43 +65,79 @@ class _CashbookPageState extends State<CashbookPage> {
         await store.removeCash(result.$1);
       } else {
         await store.saveCash(result.$1);
-        if (mounted) setState(() => month = shiftMonth(result.$1.date, 0));
+        if (mounted) month = shiftMonth(result.$1.date, 0);
       }
     } catch (error) {
       if (mounted) notice(context, friendlyError(error));
     } finally {
+      _viewInputs = null;
       if (mounted) setState(() => saving = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final businessId = store.selected.id;
-    final ledger = store.cash.where((entry) => entry.businessId == businessId);
-    var lastMonth = shiftMonth(DateTime.now(), 0);
-    for (final entry in ledger) {
-      final entryMonth = shiftMonth(entry.date, 0);
-      if (entryMonth.isAfter(lastMonth)) lastMonth = entryMonth;
+  void _updateMonthView(int businessId) {
+    final input = (
+      businessId: businessId,
+      month: month,
+      todayMonth: shiftMonth(DateTime.now(), 0),
+    );
+    final cash = store.cash;
+    if (_viewInputs == input && identical(_cashSource?.target, cash)) return;
+
+    int monthIndex(DateTime date) => date.year * 12 + date.month;
+    var lastMonthIndex = monthIndex(input.todayMonth);
+    var lastMonth = input.todayMonth;
+    for (final entry in cash) {
+      if (entry.businessId != businessId) continue;
+      final index = monthIndex(entry.date);
+      if (index > lastMonthIndex) {
+        lastMonthIndex = index;
+        lastMonth = shiftMonth(entry.date, 0);
+      }
     }
     final visibleMonth = month.isAfter(lastMonth) ? lastMonth : month;
-    final end = monthEnd(visibleMonth);
-    final entries = ledger
-        .where((entry) => inRange(entry.date, visibleMonth, end))
-        .toList();
+    final visibleIndex = monthIndex(visibleMonth);
+    final entries = <CashEntry>[];
     var income = 0, expense = 0;
-    for (final entry in entries) {
+    for (final entry in cash) {
+      if (entry.businessId != businessId ||
+          monthIndex(entry.date) != visibleIndex) {
+        continue;
+      }
+      entries.add(entry);
       if (entry.kind == CashKind.income) {
         income += entry.amount;
       } else {
         expense += entry.amount;
       }
     }
+    _monthView = (
+      month: visibleMonth,
+      lastMonth: lastMonth,
+      entries: entries,
+      income: income,
+      expense: expense,
+    );
+    _viewInputs = input;
+    // Do not retain a superseded ledger while Cashbook is offstage.
+    _cashSource = WeakReference(cash);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final businessId = store.selected.id;
+    _updateMonthView(businessId);
+    final (:month, :lastMonth, :entries, :income, :expense) = _monthView;
+    final dayLabels = <int, String>{};
+    String? monthLabel;
     return Column(
       children: [
         Expanded(
           child: Padding(
             padding: EdgeInsets.only(bottom: entries.isEmpty ? 0 : 16),
             child: CustomScrollView(
+              key: PageStorageKey(('cashbook', businessId, month)),
+              primary: false,
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
@@ -138,11 +191,11 @@ class _CashbookPageState extends State<CashbookPage> {
                         ),
                         const SizedBox(height: 9),
                         MonthBar(
-                          visibleMonth,
+                          month,
                           (delta) => setState(
-                            () => month = shiftMonth(visibleMonth, delta),
+                            () => this.month = shiftMonth(month, delta),
                           ),
-                          allowNext: visibleMonth.isBefore(lastMonth),
+                          allowNext: month.isBefore(lastMonth),
                         ),
                       ],
                     ),
@@ -258,18 +311,22 @@ class _CashbookPageState extends State<CashbookPage> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               title(
-                                                context.formatDate(
-                                                  entry.date,
-                                                  'dd',
+                                                dayLabels.putIfAbsent(
+                                                  entry.date.day,
+                                                  () => context.formatDate(
+                                                    entry.date,
+                                                    'dd',
+                                                  ),
                                                 ),
                                                 size: 17,
                                                 color: ink,
                                               ),
                                               Text(
-                                                context.formatDate(
-                                                  entry.date,
-                                                  'MMM',
-                                                ),
+                                                monthLabel ??= context
+                                                    .formatDate(
+                                                      entry.date,
+                                                      'MMM',
+                                                    ),
                                                 style: const TextStyle(
                                                   color: muted,
                                                   fontSize: 12,

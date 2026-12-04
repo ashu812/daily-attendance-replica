@@ -329,14 +329,28 @@ class StaffHome extends StatelessWidget {
       );
     }
     final needsBackup = store.snapshots.isEmpty;
+    final firstWorkerIndex = needsBackup ? 1 : 0;
+    final workerPositions = <int, int>{
+      for (var index = 0; index < workers.length; index++)
+        workers[index].id: index + firstWorkerIndex,
+    };
     return Stack(
       children: [
         ListView.builder(
+          key: PageStorageKey(('staff', store.selected.id)),
+          primary: false,
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 83),
-          itemCount: workers.length + (needsBackup ? 1 : 0),
+          itemCount: workers.length + firstWorkerIndex,
+          findChildIndexCallback: (key) {
+            if (key is ValueKey<int>) return workerPositions[key.value];
+            return needsBackup && key == const ValueKey('staff-backup')
+                ? 0
+                : null;
+          },
           itemBuilder: (context, index) {
             if (needsBackup && index == 0) {
               return Padding(
+                key: const ValueKey('staff-backup'),
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Material(
                   color: const Color(0xfff98305),
@@ -396,7 +410,8 @@ class StaffHome extends StatelessWidget {
                 ),
               );
             }
-            return _WorkerCard(workers[index - (needsBackup ? 1 : 0)], store);
+            final worker = workers[index - firstWorkerIndex];
+            return _WorkerCard(worker, store, key: ValueKey(worker.id));
           },
         ),
         Positioned(
@@ -417,7 +432,7 @@ class StaffHome extends StatelessWidget {
 }
 
 class _WorkerCard extends StatelessWidget {
-  const _WorkerCard(this.worker, this.store);
+  const _WorkerCard(this.worker, this.store, {required super.key});
   final Worker worker;
   final BookStore store;
 

@@ -5,6 +5,10 @@ import 'package:sqflite/sqflite.dart';
 
 import 'model.dart';
 
+enum _BookData { businesses, workers, cash, days, preferences, snapshots }
+
+typedef _BackupSnapshot = ({String content, int workers, int records});
+
 class BookStore extends ChangeNotifier {
   BookStore._(this._db);
   final Database _db;
@@ -14,6 +18,8 @@ class BookStore extends ChangeNotifier {
   final Map<int, Map<String, DayRecord>> _days = {};
   Map<String, String> _preferences = {};
   List<DbRow> snapshots = [];
+  Future<void> _pendingWrite = Future<void>.value();
+  Future<void>? _closing;
 
   static Future<BookStore> open({required String account}) async {
     if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(account)) {
@@ -47,51 +53,128 @@ class BookStore extends ChangeNotifier {
     return store;
   }
 
-  Future<void> close() async {
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    await _pendingWrite;
     await _db.close();
     dispose();
   }
 
   Future<void> _reload() async {
-    final data = await _db.transaction(
-      (db) async => [
-        await db.query('businesses', orderBy: 'id'),
-        await db.query('workers', orderBy: 'id DESC'),
-        await db.query('cash', orderBy: 'date DESC, id'),
-        await db.query('days'),
-        await db.query('prefs'),
-        await db.query(
-          'snapshots',
-          columns: ['id', 'stamp', 'workers', 'records', 'automatic'],
-          orderBy: 'id DESC',
-        ),
-      ],
-    );
-    businesses = data[0].map(Business.fromRow).toList();
-    workers = data[1].map(Worker.fromRow).toList();
-    cash = data[2].map(CashEntry.fromRow).toList();
-    _days.clear();
-    for (final row in data[3]) {
-      final day = DayRecord.fromRow(row);
-      (_days[day.workerId] ??= {})[dayKey(day.date)] = day;
+    final data = await _db.transaction((db) => _read(db, _BookData.values));
+    _publish(data);
+  }
+
+  Future<Map<_BookData, List<DbRow>>> _read(
+    Transaction db,
+    List<_BookData> sections, {
+    int? daysForWorker,
+  }) async => {
+    if (sections.contains(_BookData.businesses))
+      _BookData.businesses: await db.query('businesses', orderBy: 'id'),
+    if (sections.contains(_BookData.workers))
+      _BookData.workers: await db.query('workers', orderBy: 'id DESC'),
+    if (sections.contains(_BookData.cash))
+      _BookData.cash: await db.query('cash', orderBy: 'date DESC, id'),
+    if (sections.contains(_BookData.days))
+      _BookData.days: await db.query(
+        'days',
+        where: daysForWorker == null ? null : 'worker_id = ?',
+        whereArgs: daysForWorker == null ? null : [daysForWorker],
+      ),
+    if (sections.contains(_BookData.preferences))
+      _BookData.preferences: await db.query('prefs'),
+    if (sections.contains(_BookData.snapshots))
+      _BookData.snapshots: await db.query(
+        'snapshots',
+        columns: ['id', 'stamp', 'workers', 'records', 'automatic'],
+        orderBy: 'id DESC',
+      ),
+  };
+
+  Future<T> _write<T>(
+    List<_BookData> sections,
+    Future<T> Function(Transaction) change, {
+    bool autoBackup = false,
+    int? daysForWorker,
+  }) {
+    if (_closing != null) {
+      return Future.error(StateError('The store is closing.'));
     }
-    _preferences = {
-      for (final row in data[4])
-        stringValue(row['key']): stringValue(row['value']),
-    };
-    snapshots = data[5];
+    // Commit and publish each change before the next write reads our cache.
+    final operation = _pendingWrite.then((_) async {
+      final (value, data) = await _db.transaction((db) async {
+        final value = await change(db);
+        final makeSnapshot =
+            autoBackup && preference('auto_backup', 'false') == 'true';
+        if (makeSnapshot) await _autoBackup(db);
+        final data = await _read(
+          db,
+          makeSnapshot ? [...sections, _BookData.snapshots] : sections,
+          daysForWorker: daysForWorker,
+        );
+        return (value, data);
+      });
+      _publish(data, daysForWorker: daysForWorker);
+      return value;
+    });
+    _pendingWrite = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return operation;
+  }
+
+  void _publish(Map<_BookData, List<DbRow>> data, {int? daysForWorker}) {
+    if (data[_BookData.businesses] case final rows?) {
+      businesses = rows.map(Business.fromRow).toList();
+    }
+    if (data[_BookData.workers] case final rows?) {
+      workers = rows.map(Worker.fromRow).toList();
+    }
+    if (data[_BookData.cash] case final rows?) {
+      cash = rows.map(CashEntry.fromRow).toList();
+    }
+    if (data[_BookData.days] case final rows?) {
+      if (daysForWorker == null) {
+        _days.clear();
+      } else {
+        _days.remove(daysForWorker);
+      }
+      for (final row in rows) {
+        final day = DayRecord.fromRow(row);
+        (_days[day.workerId] ??= {})[dayKey(day.date)] = day;
+      }
+    }
+    if (data[_BookData.preferences] case final rows?) {
+      _preferences = {
+        for (final row in rows)
+          stringValue(row['key']): stringValue(row['value']),
+      };
+    }
+    if (data[_BookData.snapshots] case final rows?) {
+      snapshots = rows;
+    }
     notifyListeners();
   }
 
   String preference(String key, String fallback) =>
       _preferences[key] ?? fallback;
-  Business get selected =>
-      businesses
-          .where((business) => '${business.id}' == preference('business', ''))
-          .firstOrNull ??
-      businesses.first;
-  List<Worker> get staff =>
-      workers.where((worker) => worker.businessId == selected.id).toList();
+  Business get selected {
+    final selectedId = preference('business', '');
+    return businesses
+            .where((business) => '${business.id}' == selectedId)
+            .firstOrNull ??
+        businesses.first;
+  }
+
+  List<Worker> get staff {
+    if (workers.isEmpty) return [];
+    final businessId = selected.id;
+    return workers.where((worker) => worker.businessId == businessId).toList();
+  }
+
   DayRecord record(int workerId, DateTime date) =>
       _days[workerId]?[dayKey(date)] ??
       DayRecord(workerId: workerId, date: date);
@@ -102,16 +185,19 @@ class BookStore extends ChangeNotifier {
   Worker? worker(int id) =>
       workers.where((worker) => worker.id == id).firstOrNull;
 
-  Future<void> setPreference(String key, String value) async {
-    await _db.insert('prefs', {
-      'key': key,
-      'value': value,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    await _reload();
-  }
+  Future<void> setPreference(String key, String value) =>
+      _write(const [_BookData.preferences], (db) async {
+        await db.insert('prefs', {
+          'key': key,
+          'value': value,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      });
 
-  Future<void> businessName(String name, {int? id}) async {
-    await _db.transaction((db) async {
+  Future<void> businessName(String name, {int? id}) => _write(
+    id == null
+        ? const [_BookData.businesses, _BookData.preferences]
+        : const [_BookData.businesses],
+    (db) async {
       if (id != null) {
         await db.update(
           'businesses',
@@ -126,42 +212,40 @@ class BookStore extends ChangeNotifier {
           'value': '$newId',
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
-      await _autoBackup(db);
-    });
-    await _reload();
-  }
+    },
+    autoBackup: true,
+  );
 
-  Future<void> saveWorker(Worker worker) async {
-    await _db.transaction((db) async {
-      if (worker.id == 0) {
-        await db.insert('workers', worker.toRow());
-      } else {
-        await db.update(
-          'workers',
-          worker.toRow(),
-          where: 'id = ? AND business_id = ?',
-          whereArgs: [worker.id, worker.businessId],
-        );
-      }
-      await _autoBackup(db);
-    });
-    await _reload();
-  }
+  Future<void> saveWorker(Worker worker) =>
+      _write(const [_BookData.workers], (db) async {
+        if (worker.id == 0) {
+          await db.insert('workers', worker.toRow());
+        } else {
+          await db.update(
+            'workers',
+            worker.toRow(),
+            where: 'id = ? AND business_id = ?',
+            whereArgs: [worker.id, worker.businessId],
+          );
+        }
+      }, autoBackup: true);
 
-  Future<void> removeWorker(Worker worker) async {
-    await _db.transaction((db) async {
+  Future<void> removeWorker(Worker worker) => _write(
+    const [_BookData.workers, _BookData.days],
+    (db) async {
       await db.delete(
         'workers',
         where: 'id = ? AND business_id = ?',
         whereArgs: [worker.id, worker.businessId],
       );
-      await _autoBackup(db);
-    });
-    await _reload();
-  }
+    },
+    autoBackup: true,
+    daysForWorker: worker.id,
+  );
 
-  Future<void> saveDay(DayRecord day) async {
-    await _db.transaction((db) async {
+  Future<void> saveDay(DayRecord day) => _write(
+    const [_BookData.days],
+    (db) async {
       if (day.isEmpty) {
         await db.delete(
           'days',
@@ -175,76 +259,73 @@ class BookStore extends ChangeNotifier {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
-      await _autoBackup(db);
-    });
-    await _reload();
-  }
+    },
+    autoBackup: true,
+    daysForWorker: day.workerId,
+  );
 
-  Future<void> saveCash(CashEntry entry) async {
-    await _db.transaction((db) async {
-      if (entry.id == 0) {
-        await db.insert('cash', entry.toRow());
-      } else {
-        await db.update(
+  Future<void> saveCash(CashEntry entry) =>
+      _write(const [_BookData.cash], (db) async {
+        if (entry.id == 0) {
+          await db.insert('cash', entry.toRow());
+        } else {
+          await db.update(
+            'cash',
+            entry.toRow(),
+            where: 'id = ? AND business_id = ?',
+            whereArgs: [entry.id, entry.businessId],
+          );
+        }
+      }, autoBackup: true);
+
+  Future<void> removeCash(CashEntry entry) =>
+      _write(const [_BookData.cash], (db) async {
+        await db.delete(
           'cash',
-          entry.toRow(),
           where: 'id = ? AND business_id = ?',
           whereArgs: [entry.id, entry.businessId],
         );
-      }
-      await _autoBackup(db);
-    });
-    await _reload();
-  }
-
-  Future<void> removeCash(CashEntry entry) async {
-    await _db.transaction((db) async {
-      await db.delete(
-        'cash',
-        where: 'id = ? AND business_id = ?',
-        whereArgs: [entry.id, entry.businessId],
-      );
-      await _autoBackup(db);
-    });
-    await _reload();
-  }
+      }, autoBackup: true);
 
   static const _backupTables = ['businesses', 'workers', 'days', 'cash'];
-  Future<String> _capture(DatabaseExecutor db) async => jsonEncode({
-    'format': 'daily-attendance',
-    'version': 1,
-    for (final table in _backupTables) table: await db.query(table),
-  });
-  Future<String> makeBackup() async {
-    final content = await _db.transaction((db) async {
-      final content = await _capture(db);
-      await _storeSnapshot(db, content, false);
-      return content;
-    });
-    await _reload();
-    return content;
+  Future<_BackupSnapshot> _capture(DatabaseExecutor db) async {
+    final tables = {
+      for (final table in _backupTables) table: await db.query(table),
+    };
+    return (
+      content: jsonEncode({
+        'format': 'daily-attendance',
+        'version': 1,
+        ...tables,
+      }),
+      workers: tables['workers']!.length,
+      records: tables['days']!.length + tables['cash']!.length,
+    );
   }
 
+  Future<String> makeBackup() =>
+      _write(const [_BookData.snapshots], (db) async {
+        final snapshot = await _capture(db);
+        await _storeSnapshot(db, snapshot, false);
+        return snapshot.content;
+      });
+
   Future<void> _autoBackup(Transaction db) async {
-    if (preference('auto_backup', 'false') == 'true') {
-      final content = await _capture(db);
-      await db.delete('snapshots', where: 'automatic = 1');
-      await _storeSnapshot(db, content, true);
-    }
+    final snapshot = await _capture(db);
+    await db.delete('snapshots', where: 'automatic = 1');
+    await _storeSnapshot(db, snapshot, true);
   }
 
   Future<void> _storeSnapshot(
     DatabaseExecutor db,
-    String content,
+    _BackupSnapshot snapshot,
     bool automatic,
   ) async {
-    final decoded = jsonDecode(content) as Map<String, dynamic>;
     await db.insert('snapshots', {
       'stamp': DateTime.now().toIso8601String(),
-      'content': content,
-      'workers': (decoded['workers'] as List).length,
-      'records':
-          (decoded['days'] as List).length + (decoded['cash'] as List).length,
+      'content': snapshot.content,
+      'workers': snapshot.workers,
+      'records': snapshot.records,
       'automatic': automatic ? 1 : 0,
     });
   }
@@ -260,10 +341,10 @@ class BookStore extends ChangeNotifier {
     await restoreBackup(stringValue(rows.single['content']));
   }
 
-  Future<void> deleteSnapshot(int id) async {
-    await _db.delete('snapshots', where: 'id = ?', whereArgs: [id]);
-    await _reload();
-  }
+  Future<void> deleteSnapshot(int id) =>
+      _write(const [_BookData.snapshots], (db) async {
+        await db.delete('snapshots', where: 'id = ?', whereArgs: [id]);
+      });
 
   Future<void> restoreBackup(String content) async {
     final decoded = jsonDecode(content);
@@ -302,7 +383,7 @@ class BookStore extends ChangeNotifier {
       }
       CashEntry.fromRow(row);
     }
-    await _db.transaction((db) async {
+    await _write(_BookData.values, (db) async {
       for (final table in _backupTables.reversed) {
         await db.delete(table);
       }
@@ -316,6 +397,5 @@ class BookStore extends ChangeNotifier {
         'value': '${tables['businesses']!.first['id']}',
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
-    await _reload();
   }
 }

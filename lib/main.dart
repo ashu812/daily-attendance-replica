@@ -324,13 +324,17 @@ class BookHome extends StatefulWidget {
 }
 
 class _BookHomeState extends State<BookHome> {
-  int active = 0;
+  int _active = 0;
+  final _visitedTabs = <int>{0};
+  late ({int id, String name}) _business;
   bool _trialOfferOpen = false;
   BookStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
+    _business = _selectedBusiness();
+    store.addListener(_updateBusiness);
     if (widget.showTrialAfterSignIn &&
         store.preference('trial_offer_seen', 'false') == 'false') {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -339,20 +343,63 @@ class _BookHomeState extends State<BookHome> {
     }
   }
 
+  @override
+  void didUpdateWidget(BookHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != store) {
+      oldWidget.store.removeListener(_updateBusiness);
+      _business = _selectedBusiness();
+      store.addListener(_updateBusiness);
+    }
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_updateBusiness);
+    super.dispose();
+  }
+
+  ({int id, String name}) _selectedBusiness() {
+    final business = store.selected;
+    return (id: business.id, name: business.name);
+  }
+
+  void _updateBusiness() {
+    final business = _selectedBusiness();
+    if (_business == business) return;
+    setState(() {
+      if (_business.id != business.id && _active != 1) {
+        _visitedTabs.remove(1);
+      }
+      _business = business;
+    });
+  }
+
+  void _selectTab(int index) {
+    if (_active == index) return;
+    setState(() {
+      _active = index;
+      _visitedTabs.add(index);
+    });
+  }
+
+  Widget _tab(int index, WidgetBuilder builder, {Key? key}) {
+    if (!_visitedTabs.contains(index)) return const SizedBox.shrink();
+    return _RetainedBookTab(
+      key: key,
+      store: store,
+      selected: index == _active,
+      builder: builder,
+    );
+  }
+
   Future<void> _showTrialOffer() async {
     if (_trialOfferOpen) return;
     _trialOfferOpen = true;
     try {
       final started = await TrialOfferPage.open(context);
       if (!mounted) return;
-      if (started == true) {
-        setState(() => active = 0);
-        notice(
-          context,
-          'Payment integration is unavailable in this test build.',
-          floating: true,
-        );
-      }
+      if (started == true) _selectTab(0);
       await store.setPreference('trial_offer_seen', 'true');
     } catch (error) {
       if (mounted) notice(context, friendlyError(error));
@@ -362,139 +409,143 @@ class _BookHomeState extends State<BookHome> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
-    builder: (context, _) {
-      final business = store.selected;
-      return Scaffold(
-        backgroundColor: switch (active) {
-          0 => shellSurface,
-          1 => const Color(0xfffafafa),
-          _ => surface,
-        },
-        appBar: AppBar(
-          title: active == 2
-              ? Padding(
+  Widget build(BuildContext context) {
+    final business = _business;
+    return Scaffold(
+      backgroundColor: switch (_active) {
+        0 => shellSurface,
+        1 => const Color(0xfffafafa),
+        _ => surface,
+      },
+      appBar: AppBar(
+        title: _active == 2
+            ? Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: Text(
+                  context.tr('Settings'),
+                  style: const TextStyle(fontSize: 20),
+                ),
+              )
+            : InkWell(
+                onTap: () => chooseBusiness(context, store),
+                child: Padding(
                   padding: const EdgeInsets.only(left: 16),
-                  child: Text(
-                    context.tr('Settings'),
-                    style: const TextStyle(fontSize: 20),
-                  ),
-                )
-              : InkWell(
-                  onTap: () => chooseBusiness(context, store),
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 16),
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            business.name == 'Business Name'
-                                ? context.tr(business.name)
-                                : business.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
-                            ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          business.name == 'Business Name'
+                              ? context.tr(business.name)
+                              : business.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.expand_more, size: 22),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.expand_more, size: 22),
+                    ],
                   ),
                 ),
-          actions: active == 0
-              ? [
-                  Center(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => exportAll(context, store),
-                      child: Container(
-                        height: 31,
-                        padding: const EdgeInsets.symmetric(horizontal: 8.5),
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.white38),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.file_download_rounded, size: 17),
-                            const SizedBox(width: 6),
-                            Text(
-                              context.tr('Report'),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
+              ),
+        actions: _active == 0
+            ? [
+                Center(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => exportAll(context, store),
+                    child: Container(
+                      height: 31,
+                      padding: const EdgeInsets.symmetric(horizontal: 8.5),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white38),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    tooltip: context.tr('Earn'),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => const ReferralPage(),
-                      ),
-                    ),
-                    icon: SizedBox(
-                      width: 32,
-                      height: 37,
-                      child: Stack(
-                        alignment: Alignment.center,
+                      child: Row(
                         children: [
-                          const Align(
-                            alignment: Alignment.topCenter,
-                            child: Text(
-                              '🎁',
-                              style: TextStyle(fontSize: 23, height: 1.1),
-                            ),
-                          ),
-                          Align(
-                            alignment: Alignment.bottomCenter,
-                            child: Transform.rotate(
-                              angle: 0.15,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  context.tr('Earn'),
-                                  style: const TextStyle(
-                                    color: ink,
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
+                          const Icon(Icons.file_download_rounded, size: 17),
+                          const SizedBox(width: 6),
+                          Text(
+                            context.tr('Report'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
                             ),
                           ),
                         ],
                       ),
                     ),
                   ),
-                ]
-              : null,
-        ),
-        body: IndexedStack(
-          index: active,
-          children: [
-            StaffHome(store: store),
-            CashbookPage(store: store, key: ValueKey(business.id)),
-            SettingsPage(
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: context.tr('Earn'),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ReferralPage(),
+                    ),
+                  ),
+                  icon: SizedBox(
+                    width: 32,
+                    height: 37,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        const Align(
+                          alignment: Alignment.topCenter,
+                          child: Text(
+                            '🎁',
+                            style: TextStyle(fontSize: 23, height: 1.1),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: Transform.rotate(
+                            angle: 0.15,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                context.tr('Earn'),
+                                style: const TextStyle(
+                                  color: ink,
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ]
+            : null,
+      ),
+      body: IndexedStack(
+        index: _active,
+        children: [
+          _tab(0, (_) => StaffHome(store: store)),
+          _tab(
+            1,
+            (_) => CashbookPage(store: store),
+            key: ValueKey(business.id),
+          ),
+          _tab(
+            2,
+            (context) => SettingsPage(
               store: store,
               onSignOut: () async {
                 try {
@@ -507,78 +558,131 @@ class _BookHomeState extends State<BookHome> {
               },
               onOpenTrialOffer: _showTrialOffer,
             ),
-          ],
-        ),
-        bottomNavigationBar: DecoratedBox(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            boxShadow: [BoxShadow(color: Color(0x10000000), blurRadius: 17)],
           ),
-          child: SafeArea(
-            top: false,
-            child: SizedBox(
-              height: 74,
-              child: Row(
-                children: [
-                  for (final (index, icon, label) in [
-                    (0, Icons.people_rounded, 'Staff'),
-                    (1, Icons.account_balance_wallet_rounded, 'Cashbook'),
-                    (2, Icons.settings_rounded, 'Settings'),
-                  ])
-                    Expanded(
-                      child: Semantics(
-                        selected: index == active,
-                        button: true,
-                        child: InkWell(
-                          onTap: () => setState(() => active = index),
-                          child: Padding(
-                            padding: EdgeInsets.only(right: index < 2 ? 10 : 0),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 130),
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    color: index == active
-                                        ? pale
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    icon,
-                                    color: index == active
-                                        ? blue
-                                        : const Color(0xffb8b8b8),
-                                    size: 23,
-                                  ),
+        ],
+      ),
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          boxShadow: [BoxShadow(color: Color(0x10000000), blurRadius: 17)],
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 74,
+            child: Row(
+              children: [
+                for (final (index, icon, label) in [
+                  (0, Icons.people_rounded, 'Staff'),
+                  (1, Icons.account_balance_wallet_rounded, 'Cashbook'),
+                  (2, Icons.settings_rounded, 'Settings'),
+                ])
+                  Expanded(
+                    child: Semantics(
+                      selected: index == _active,
+                      button: true,
+                      child: InkWell(
+                        onTap: () => _selectTab(index),
+                        child: Padding(
+                          padding: EdgeInsets.only(right: index < 2 ? 10 : 0),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 130),
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: index == _active
+                                      ? pale
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  context.tr(label),
-                                  style: TextStyle(
-                                    color: index == active
-                                        ? blue
-                                        : const Color(0xffb8b8b8),
-                                    fontSize: 11,
-                                    fontWeight: index == active
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
+                                child: Icon(
+                                  icon,
+                                  color: index == _active
+                                      ? blue
+                                      : const Color(0xffb8b8b8),
+                                  size: 23,
                                 ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                context.tr(label),
+                                style: TextStyle(
+                                  color: index == _active
+                                      ? blue
+                                      : const Color(0xffb8b8b8),
+                                  fontSize: 11,
+                                  fontWeight: index == _active
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),
-      );
-    },
+      ),
+    );
+  }
+}
+
+class _RetainedBookTab extends StatefulWidget {
+  const _RetainedBookTab({
+    super.key,
+    required this.store,
+    required this.selected,
+    required this.builder,
+  });
+
+  final BookStore store;
+  final bool selected;
+  final WidgetBuilder builder;
+
+  @override
+  State<_RetainedBookTab> createState() => _RetainedBookTabState();
+}
+
+class _RetainedBookTabState extends State<_RetainedBookTab> {
+  Widget? _page;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.selected) widget.store.addListener(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(_RetainedBookTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final storeChanged = oldWidget.store != widget.store;
+    if (!storeChanged && oldWidget.selected == widget.selected) return;
+    if (oldWidget.selected) oldWidget.store.removeListener(_refresh);
+    if (widget.selected) widget.store.addListener(_refresh);
+    if (widget.selected || storeChanged) _page = null;
+  }
+
+  @override
+  void dispose() {
+    if (widget.selected) widget.store.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() => setState(() => _page = null);
+
+  @override
+  Widget build(BuildContext context) => TickerMode(
+    enabled: widget.selected,
+    child: ExcludeFocus(
+      excluding: !widget.selected,
+      child: _page ??= widget.builder(context),
+    ),
   );
 }
