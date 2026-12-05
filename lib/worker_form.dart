@@ -184,66 +184,7 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
                       ),
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) {
-                      final contact = visible[index];
-                      final name = contact['name']?.trim() ?? '';
-                      return InkWell(
-                        onTap: () => manual(contact),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                            ),
-                            minTileHeight: 72,
-                            minLeadingWidth: 40,
-                            horizontalTitleGap: 16,
-                            leading: ExcludeSemantics(
-                              child: CircleAvatar(
-                                radius: 20,
-                                backgroundColor: blue,
-                                foregroundColor: Colors.white,
-                                child: name.isEmpty
-                                    ? const Icon(Icons.person, size: 20)
-                                    : Text(
-                                        name.characters.first.toUpperCase(),
-                                        maxLines: 1,
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                            title: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xff212121),
-                                fontSize: 16,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            subtitle: Text(
-                              contact['phone'] ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: muted,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                : _contactList(visible),
           ),
         ],
       ),
@@ -270,6 +211,112 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
       ),
     );
   }
+
+  Widget _contactList(List<Map<String, String>> visible) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) {
+      final addedPhones = widget.store.workers
+          .where((worker) => worker.businessId == widget.businessId)
+          .map((worker) => normalizeStaffPhone(worker.phone))
+          .where((phone) => phone.isNotEmpty)
+          .toSet();
+      return ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        itemCount: visible.length,
+        itemBuilder: (context, index) {
+          final contact = visible[index];
+          final name = contact['name']?.trim() ?? '';
+          final phone = contact['phone'] ?? '';
+          final added = addedPhones.contains(normalizeStaffPhone(phone));
+          final phoneText = Text(
+            phone,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: added ? const Color(0xffbdbdbd) : muted,
+              fontSize: 14,
+            ),
+          );
+          return InkWell(
+            onTap: added ? null : () => manual(contact),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: ListTile(
+                enabled: !added,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                minTileHeight: 72,
+                minLeadingWidth: 40,
+                horizontalTitleGap: 16,
+                leading: ExcludeSemantics(
+                  child: CircleAvatar(
+                    radius: 20,
+                    backgroundColor: added ? const Color(0xffe0e0e0) : blue,
+                    foregroundColor: added ? muted : Colors.white,
+                    child: name.isEmpty
+                        ? const Icon(Icons.person, size: 20)
+                        : Text(
+                            name.characters.first.toUpperCase(),
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                  ),
+                ),
+                title: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: added ? muted : const Color(0xff212121),
+                    fontSize: 16,
+                    fontWeight: added ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+                subtitle: added
+                    ? Row(
+                        children: [
+                          const Icon(
+                            Icons.phone,
+                            color: Color(0xffbdbdbd),
+                            size: 14,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(child: phoneText),
+                          const SizedBox(width: 8),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xffeeeeee),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                context.tr('Already Added'),
+                                style: const TextStyle(
+                                  color: muted,
+                                  fontSize: 11,
+                                  height: 16 / 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : phoneText,
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
 }
 
 class WorkerForm extends StatefulWidget {
@@ -308,13 +355,6 @@ class _WorkerFormState extends State<WorkerForm> {
     return amount % 100 == 0 ? '$text.0' : text;
   }
 
-  String normalizedPhone(String input) {
-    final digits = input.replaceAll(RegExp(r'[^0-9]'), '');
-    return digits.length == 12 && digits.startsWith('91')
-        ? digits.substring(2)
-        : digits;
-  }
-
   Future<void> save() async {
     if (busy || !form.currentState!.validate()) return;
     setState(() => busy = true);
@@ -324,7 +364,7 @@ class _WorkerFormState extends State<WorkerForm> {
           id: widget.worker?.id ?? 0,
           businessId: widget.businessId,
           name: name.trim(),
-          phone: normalizedPhone(phone),
+          phone: normalizeStaffPhone(phone),
           salaryType: type,
           salary: parseMoney(salary) ?? 0,
           overtimeRate: parseMoney(overtime) ?? 0,
@@ -332,11 +372,17 @@ class _WorkerFormState extends State<WorkerForm> {
           workingDays: working,
           bank: bank.trim(),
         ),
+        fromContact: widget.pickedPhone.isNotEmpty,
       );
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (mounted) {
-        notice(context, friendlyError(error));
+        notice(
+          context,
+          error is StaffContactAlreadyAdded
+              ? context.tr('Already Added')
+              : friendlyError(error),
+        );
         setState(() => busy = false);
       }
     }
@@ -549,7 +595,7 @@ class _WorkerFormState extends State<WorkerForm> {
                   keyboard: TextInputType.phone,
                   maxLength: 18,
                   validate: (value) {
-                    final digits = normalizedPhone(value!);
+                    final digits = normalizeStaffPhone(value!);
                     if (digits.isEmpty) {
                       return context.tr('Please enter phone number');
                     }

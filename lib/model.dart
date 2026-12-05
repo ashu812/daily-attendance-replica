@@ -33,6 +33,16 @@ String rupees(int paise, {bool decimals = false}) =>
     '₹${(paise / 100).toStringAsFixed(decimals ? 2 : 0)}';
 String amountText(int paise) =>
     (paise / 100).toStringAsFixed(paise % 100 == 0 ? 0 : 2);
+
+final _nonPhoneDigits = RegExp(r'[^0-9]');
+
+String normalizeStaffPhone(String input) {
+  final digits = input.replaceAll(_nonPhoneDigits, '');
+  return digits.length == 12 && digits.startsWith('91')
+      ? digits.substring(2)
+      : digits;
+}
+
 int? parseMoney(String value) {
   final input = value.trim();
   if (!RegExp(r'^\d{1,9}(?:\.\d{0,2})?$').hasMatch(input)) return null;

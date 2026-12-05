@@ -9,6 +9,10 @@ enum _BookData { businesses, workers, cash, days, preferences, snapshots }
 
 typedef _BackupSnapshot = ({String content, int workers, int records});
 
+class StaffContactAlreadyAdded implements Exception {
+  const StaffContactAlreadyAdded();
+}
+
 class BookStore extends ChangeNotifier {
   BookStore._(this._db);
   final Database _db;
@@ -216,9 +220,25 @@ class BookStore extends ChangeNotifier {
     autoBackup: true,
   );
 
-  Future<void> saveWorker(Worker worker) =>
+  Future<void> saveWorker(Worker worker, {bool fromContact = false}) =>
       _write(const [_BookData.workers], (db) async {
         if (worker.id == 0) {
+          if (fromContact) {
+            final phone = normalizeStaffPhone(worker.phone);
+            final staff = await db.query(
+              'workers',
+              columns: ['phone'],
+              where: 'business_id = ?',
+              whereArgs: [worker.businessId],
+            );
+            if (phone.isNotEmpty &&
+                staff.any(
+                  (row) =>
+                      normalizeStaffPhone(stringValue(row['phone'])) == phone,
+                )) {
+              throw const StaffContactAlreadyAdded();
+            }
+          }
           await db.insert('workers', worker.toRow());
         } else {
           await db.update(
