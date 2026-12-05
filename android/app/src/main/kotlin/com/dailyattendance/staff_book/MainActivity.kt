@@ -6,9 +6,11 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.net.Uri
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.core.content.FileProvider
+import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -24,6 +26,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var photoResult: MethodChannel.Result? = null
     private var trialDemo: TrialDemoPlayer? = null
     private val pilotSession by lazy { PilotSessionVault(applicationContext) }
+    private val employeeReportFont by lazy {
+        val loader = FlutterInjector.instance().flutterLoader()
+        Typeface.createFromAsset(assets, loader.getLookupKeyForAsset("assets/fonts/NotoSans-Regular.ttf"))
+    }
 
     private data class BackupRequest(val result: MethodChannel.Result, val password: String, val data: String?)
 
@@ -190,7 +196,12 @@ class MainActivity : FlutterFragmentActivity() {
                     ?.forEach { it.deleteRecursively() }
                 val reportFolder = File(reportRoot, System.nanoTime().toString()).apply { mkdir() }
                 val file = File(reportFolder, filename)
-                AttendancePdf.write(reports, file, getString(R.string.app_name))
+                val employeeReport = reports.singleOrNull()?.takeIf { it["template"] == "employee" }
+                if (employeeReport == null) {
+                    AttendancePdf.write(reports, file, getString(R.string.app_name))
+                } else {
+                    EmployeeAttendancePdf.write(employeeReport, file, employeeReportFont)
+                }
                 val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
                 runOnUiThread {
                     try {

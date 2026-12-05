@@ -256,28 +256,36 @@ class ReportData {
   String _rate(int paise) =>
       '₹${(paise / 100).toStringAsFixed(paise % 10 == 0 ? 1 : 2)}';
 
-  List<(String, String)> header(BuildContext context) => [
-    ('Name', worker.name),
-    ('Phone', worker.phone),
-    (
-      'Salary Type',
-      context.tr(
-        worker.salaryType.name[0].toUpperCase() +
-            worker.salaryType.name.substring(1),
-      ),
-    ),
-    (
-      'Salary Rate',
-      '${_rate(worker.salary)} ${context.tr('per')} ${context.tr(worker.salaryType.name)}',
-    ),
-    if (worker.salaryType == SalaryType.monthly && fullMonth)
-      ('Total days', '${monthEnd(start).day}'),
-    if (worker.overtimeRate != 0)
+  List<(String, String)> header(
+    BuildContext context, {
+    String overtimeUnit = 'hours',
+    bool lowercaseSalaryUnit = false,
+  }) {
+    final salaryUnit = context.tr(worker.salaryType.name);
+    return [
+      ('Name', worker.name),
+      ('Phone', worker.phone),
       (
-        'Overtime Rate',
-        '${_rate(worker.overtimeRate)} ${context.tr('per')} ${context.tr('hours').toLowerCase()}',
+        'Salary Type',
+        context.tr(
+          worker.salaryType.name[0].toUpperCase() +
+              worker.salaryType.name.substring(1),
+        ),
       ),
-  ];
+      (
+        'Salary Rate',
+        '${_rate(worker.salary)} ${context.tr('per')} ${lowercaseSalaryUnit ? salaryUnit.toLowerCase() : salaryUnit}',
+      ),
+      if (worker.salaryType == SalaryType.monthly && fullMonth)
+        ('Total days', '${monthEnd(start).day}'),
+      if (worker.overtimeRate != 0)
+        (
+          'Overtime Rate',
+          '${_rate(worker.overtimeRate)} ${context.tr('per')} ${context.tr(overtimeUnit).toLowerCase()}',
+        ),
+    ];
+  }
+
   List<(String, String, Color)> paymentRows(bool includeOptional) => [
     ('Basic Earnings', rupees(total.basic, decimals: true), ink),
     ('Overtime Earnings', rupees(total.overtimePay, decimals: true), ink),
@@ -338,17 +346,103 @@ class ReportData {
         )
         .toList(),
   };
+
+  Map<String, Object?> forEmployeePdf(BuildContext context) => {
+    'template': 'employee',
+    'title': context.tr('LABOR REPORT'),
+    'period': fullMonth
+        ? range(context)
+        : '${context.formatDate(start, start.year == end.year ? 'dd MMM' : 'dd MMM yyyy')} – ${context.formatDate(end)}',
+    'generated':
+        '${context.tr('Generated on')}: ${context.formatDate(DateTime.now(), 'dd MMM yyyy, hh:mm a')}',
+    'personTitle': context.tr('Staff Information'),
+    'person': header(
+      context,
+      overtimeUnit: 'hour',
+      lowercaseSalaryUnit: true,
+    ).map((row) => [context.tr(row.$1), row.$2]).toList(),
+    'summaryTitle': context.tr('Attendance Summary'),
+    'summary': [
+      [context.tr('Present Days'), total.present.toString(), 'present'],
+      [context.tr('Absent Days'), '${total.absent}', 'absent'],
+      [context.tr('Overtime Hours'), durationLabel(total.minutes), 'overtime'],
+    ],
+    'payTitle': context.tr('Payment Summary'),
+    'pay': paymentRows(false).map((row) {
+      final label = row.$1 == 'Other Deductions' ? 'Deductions' : row.$1;
+      final role = switch (row.$1) {
+        'Other Deductions' || 'Advance Payments' => 'negative',
+        'Total Earnings' => 'total',
+        'Net Payment' => 'net',
+        _ => 'normal',
+      };
+      return [context.tr(label), row.$2, role];
+    }).toList(),
+    'detailTitle': context.tr('Attendance Details'),
+    'detailColumns': [
+      for (final label in [
+        'Date',
+        'Status',
+        'In – Out',
+        'OT Hours',
+        'Advance',
+        'Deduction',
+      ])
+        context.tr(label),
+    ],
+    'details': days.map((day) => _employeePdfDay(context, day)).toList(),
+    'footer': context.tr('This is a computer generated report'),
+  };
+
+  List<String> _employeePdfDay(BuildContext context, DayRecord day) {
+    final attendance = switch (day.status) {
+      Attendance.present when day.units == 0.5 => '½',
+      Attendance.present when day.units != 1 => '${number(day.units)}P',
+      Attendance.present => 'P',
+      Attendance.absent => 'A',
+      Attendance.overtime => 'OT',
+      Attendance.off => 'O',
+      Attendance.unmarked => '-',
+    };
+    final checkIn = day.checkIn.isEmpty ? '-' : day.checkIn;
+    final checkOut = day.checkOut.isEmpty ? '-' : day.checkOut;
+    final adjustment = rupees(
+      day.adjustment,
+      decimals: day.adjustment % 100 != 0,
+    );
+    final hasAdvance =
+        day.adjustment > 0 && day.adjustmentKind == AdjustmentKind.advance;
+    final hasDeduction =
+        day.adjustment > 0 && day.adjustmentKind == AdjustmentKind.deduction;
+    return [
+      context.formatDate(day.date, 'dd MMM'),
+      attendance,
+      day.checkIn.isEmpty && day.checkOut.isEmpty
+          ? '-'
+          : '$checkIn – $checkOut',
+      day.overtime == 0 ? '-' : durationLabel(day.overtime),
+      hasAdvance ? adjustment : '-',
+      hasDeduction ? '-$adjustment' : '-',
+    ];
+  }
 }
 
 Future<void> shareReports(
   BuildContext context,
   String filename,
-  List<ReportData> reports,
-) async {
+  List<ReportData> reports, {
+  bool employee = false,
+}) async {
   try {
     await NativeActions.sharePdf(
       filename,
-      reports.map((report) => report.forPdf(context)).toList(),
+      reports
+          .map(
+            (report) => employee
+                ? report.forEmployeePdf(context)
+                : report.forPdf(context),
+          )
+          .toList(),
     );
   } catch (error) {
     if (context.mounted) notice(context, friendlyError(error));
@@ -382,6 +476,7 @@ class _WorkerReportState extends State<WorkerReport> {
       context,
       'staff_report_${report.worker.name}_$period.pdf',
       [report],
+      employee: true,
     );
     if (mounted) setState(() => exporting = false);
   }
