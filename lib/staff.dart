@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'attendance.dart';
 import 'model.dart';
-import 'settings.dart';
 import 'store.dart';
 import 'ui.dart';
 import 'worker_form.dart';
@@ -223,8 +222,12 @@ class StaffHome extends StatelessWidget {
   void _add(BuildContext context) => Navigator.push(
     context,
     MaterialPageRoute<void>(
-      builder: (_) =>
-          ContactStaffPage(store: store, businessId: store.selected.id),
+      builder: (_) => ContactStaffPage(
+        store: store,
+        businessId: store.selected.id,
+        buildWorkerDetail: (workerId) =>
+            WorkerDetail(store: store, workerId: workerId),
+      ),
     ),
   );
 
@@ -328,11 +331,9 @@ class StaffHome extends StatelessWidget {
         ),
       );
     }
-    final needsBackup = store.snapshots.isEmpty;
-    final firstWorkerIndex = needsBackup ? 1 : 0;
     final workerPositions = <int, int>{
       for (var index = 0; index < workers.length; index++)
-        workers[index].id: index + firstWorkerIndex,
+        workers[index].id: index,
     };
     return Stack(
       children: [
@@ -340,77 +341,11 @@ class StaffHome extends StatelessWidget {
           key: PageStorageKey(('staff', store.selected.id)),
           primary: false,
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 83),
-          itemCount: workers.length + firstWorkerIndex,
-          findChildIndexCallback: (key) {
-            if (key is ValueKey<int>) return workerPositions[key.value];
-            return needsBackup && key == const ValueKey('staff-backup')
-                ? 0
-                : null;
-          },
+          itemCount: workers.length,
+          findChildIndexCallback: (key) =>
+              key is ValueKey<int> ? workerPositions[key.value] : null,
           itemBuilder: (context, index) {
-            if (needsBackup && index == 0) {
-              return Padding(
-                key: const ValueKey('staff-backup'),
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Material(
-                  color: const Color(0xfff98305),
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => BackupPage(store: store),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          const CircleAvatar(
-                            backgroundColor: Colors.white24,
-                            foregroundColor: Colors.white,
-                            radius: 18,
-                            child: Icon(Icons.cloud_off_outlined, size: 18),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  context.tr('Backup Your Data'),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                Text(
-                                  context.tr(
-                                    "You haven't backed up yet. Tap to backup now",
-                                  ),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(
-                            Icons.chevron_right,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-            final worker = workers[index - firstWorkerIndex];
+            final worker = workers[index];
             return _WorkerCard(worker, store, key: ValueKey(worker.id));
           },
         ),

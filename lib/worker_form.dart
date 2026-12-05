@@ -9,9 +9,11 @@ class ContactStaffPage extends StatefulWidget {
     super.key,
     required this.store,
     required this.businessId,
+    required this.buildWorkerDetail,
   });
   final BookStore store;
   final int businessId;
+  final Widget Function(int workerId) buildWorkerDetail;
   @override
   State<ContactStaffPage> createState() => _ContactStaffPageState();
 }
@@ -20,6 +22,7 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
   final searchController = TextEditingController();
   List<Map<String, String>> contacts = [];
   bool loading = true;
+  bool _addingContact = false;
   @override
   void initState() {
     super.initState();
@@ -32,17 +35,57 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
     super.dispose();
   }
 
-  Widget _form([Map<String, String>? contact]) => WorkerForm(
-    store: widget.store,
-    businessId: widget.businessId,
-    pickedName: contact?['name'] ?? '',
-    pickedPhone: contact?['phone'] ?? '',
-  );
-  void manual([Map<String, String>? contact]) => Navigator.pushReplacement(
-    context,
-    MaterialPageRoute<void>(builder: (_) => _form(contact)),
-  );
+  void _openManualForm() {
+    if (_addingContact) return;
+    final store = widget.store;
+    final businessId = widget.businessId;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => WorkerForm(store: store, businessId: businessId),
+      ),
+    );
+  }
+
+  Future<void> _addContact(String name, String phone) async {
+    if (_addingContact) return;
+    final digits = staffPhoneDigits(phone);
+    if (digits.isEmpty) {
+      notice(context, context.tr('Please enter phone number'));
+      return;
+    }
+    setState(() => _addingContact = true);
+    try {
+      final workerId = await widget.store.saveWorker(
+        Worker(
+          businessId: widget.businessId,
+          name: name.isEmpty ? digits : name,
+          phone: digits,
+        ),
+        fromContact: true,
+      );
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final buildDetail = widget.buildWorkerDetail;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute<void>(builder: (_) => buildDetail(workerId)),
+      );
+    } catch (error) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        notice(
+          context,
+          error is StaffContactAlreadyAdded
+              ? context.tr('Already Added')
+              : friendlyError(error),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _addingContact = false);
+    }
+  }
+
   Future<void> load() async {
+    if (_addingContact) return;
     if (!loading) setState(() => loading = true);
     List<Map<String, String>>? results;
     try {
@@ -50,7 +93,7 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
     } catch (_) {}
     if (!mounted) return;
     if (results == null) {
-      manual();
+      _openManualForm();
       return;
     }
     setState(() {
@@ -83,7 +126,7 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
         actions: [
           IconButton(
             tooltip: context.tr('Refresh Contacts'),
-            onPressed: loading ? null : load,
+            onPressed: loading || _addingContact ? null : load,
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -198,7 +241,7 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
             padding: const EdgeInsets.all(16),
             child: BookButton(
               'Manual Add Staff',
-              loading ? null : () => manual(),
+              loading || _addingContact ? null : _openManualForm,
               icon: Icons.add,
               height: 52,
               radius: 12,
@@ -239,7 +282,9 @@ class _ContactStaffPageState extends State<ContactStaffPage> {
             ),
           );
           return InkWell(
-            onTap: added ? null : () => manual(contact),
+            onTap: added || _addingContact
+                ? null
+                : () => _addContact(name, phone),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: ListTile(
@@ -325,21 +370,18 @@ class WorkerForm extends StatefulWidget {
     required this.store,
     required this.businessId,
     this.worker,
-    this.pickedName = '',
-    this.pickedPhone = '',
   });
   final BookStore store;
   final int businessId;
   final Worker? worker;
-  final String pickedName, pickedPhone;
   @override
   State<WorkerForm> createState() => _WorkerFormState();
 }
 
 class _WorkerFormState extends State<WorkerForm> {
   final form = GlobalKey<FormState>();
-  late String name = widget.worker?.name ?? widget.pickedName;
-  late String phone = widget.worker?.phone ?? widget.pickedPhone;
+  late String name = widget.worker?.name ?? '';
+  late String phone = widget.worker?.phone ?? '';
   late String salary = _rateText(widget.worker?.salary);
   late String overtime = _rateText(widget.worker?.overtimeRate);
   late String orders = _rateText(widget.worker?.orderRate);
@@ -364,7 +406,9 @@ class _WorkerFormState extends State<WorkerForm> {
           id: widget.worker?.id ?? 0,
           businessId: widget.businessId,
           name: name.trim(),
-          phone: normalizeStaffPhone(phone),
+          phone: phone == widget.worker?.phone
+              ? phone
+              : normalizeStaffPhone(phone),
           salaryType: type,
           salary: parseMoney(salary) ?? 0,
           overtimeRate: parseMoney(overtime) ?? 0,
@@ -372,17 +416,11 @@ class _WorkerFormState extends State<WorkerForm> {
           workingDays: working,
           bank: bank.trim(),
         ),
-        fromContact: widget.pickedPhone.isNotEmpty,
       );
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (mounted) {
-        notice(
-          context,
-          error is StaffContactAlreadyAdded
-              ? context.tr('Already Added')
-              : friendlyError(error),
-        );
+        notice(context, friendlyError(error));
         setState(() => busy = false);
       }
     }
@@ -599,7 +637,7 @@ class _WorkerFormState extends State<WorkerForm> {
                     if (digits.isEmpty) {
                       return context.tr('Please enter phone number');
                     }
-                    if (digits.length != 10) {
+                    if (digits.length != 10 && value != widget.worker?.phone) {
                       return context.tr(
                         'Please enter a valid 10-digit mobile number',
                       );

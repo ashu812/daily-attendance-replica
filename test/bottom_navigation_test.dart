@@ -59,14 +59,30 @@ Future<void> _openHome(WidgetTester tester, _NavigationStore store) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _selectTab(WidgetTester tester, String label) async {
-  final navigationTab = find.byWidgetPredicate(
+Finder _navigationTab(String label) => find.ancestor(
+  of: find.text(label),
+  matching: find.byWidgetPredicate(
     (widget) => widget is Semantics && widget.properties.selected != null,
-  );
-  await tester.tap(
-    find.descendant(of: navigationTab, matching: find.text(label)),
-  );
+  ),
+);
+
+Future<void> _selectTab(WidgetTester tester, String label) async {
+  await tester.tap(_navigationTab(label));
   await tester.pumpAndSettle();
+}
+
+Color _indicatorColor(WidgetTester tester, String label) {
+  final decoration =
+      tester
+              .widget<DecoratedBox>(
+                find.descendant(
+                  of: _navigationTab(label),
+                  matching: find.byType(DecoratedBox),
+                ),
+              )
+              .decoration
+          as BoxDecoration;
+  return decoration.color!;
 }
 
 void main() {
@@ -132,4 +148,27 @@ void main() {
       expect(find.text(earlierMonth), findsNothing);
     },
   );
+
+  testWidgets('tab content switches immediately through a pale crossfade', (
+    tester,
+  ) async {
+    await _openHome(tester, _NavigationStore());
+
+    await tester.tap(_navigationTab('Cashbook'));
+    await tester.pump();
+    expect(find.byType(CashbookPage), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_indicatorColor(tester, 'Staff'), pale.withValues(alpha: 0.5));
+    expect(_indicatorColor(tester, 'Cashbook'), pale.withValues(alpha: 0.5));
+
+    await tester.tap(_navigationTab('Settings'));
+    await tester.pump();
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(find.byType(CashbookPage), findsNothing);
+    await tester.pumpAndSettle();
+
+    expect(_indicatorColor(tester, 'Staff'), pale.withValues(alpha: 0));
+    expect(_indicatorColor(tester, 'Cashbook'), pale.withValues(alpha: 0));
+    expect(_indicatorColor(tester, 'Settings'), pale);
+  });
 }

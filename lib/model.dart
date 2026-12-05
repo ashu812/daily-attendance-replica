@@ -36,8 +36,10 @@ String amountText(int paise) =>
 
 final _nonPhoneDigits = RegExp(r'[^0-9]');
 
+String staffPhoneDigits(String input) => input.replaceAll(_nonPhoneDigits, '');
+
 String normalizeStaffPhone(String input) {
-  final digits = input.replaceAll(_nonPhoneDigits, '');
+  final digits = staffPhoneDigits(input);
   return digits.length == 12 && digits.startsWith('91')
       ? digits.substring(2)
       : digits;

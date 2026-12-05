@@ -589,13 +589,15 @@ class _BookHomeState extends State<BookHome> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               AnimatedContainer(
-                                duration: const Duration(milliseconds: 130),
+                                duration: const Duration(milliseconds: 200),
                                 width: 36,
                                 height: 36,
                                 decoration: BoxDecoration(
+                                  // Fade the same blue through both states to
+                                  // avoid a dark flash between tabs.
                                   color: index == _active
                                       ? pale
-                                      : Colors.transparent,
+                                      : pale.withValues(alpha: 0),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(

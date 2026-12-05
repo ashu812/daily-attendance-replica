@@ -109,7 +109,9 @@ class _WorkerDetailState extends State<WorkerDetail> {
                 style: const TextStyle(fontSize: 20),
               ),
               Text(
-                '${worker.phone} • ₹${(worker.salary / 100).toStringAsFixed(worker.salary % 100 == 0 ? 1 : 2)}/${worker.salaryType.name}',
+                worker.salary == 0
+                    ? worker.phone
+                    : '${worker.phone} • ₹${(worker.salary / 100).toStringAsFixed(worker.salary % 100 == 0 ? 1 : 2)}/${worker.salaryType.name}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

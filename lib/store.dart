@@ -220,7 +220,7 @@ class BookStore extends ChangeNotifier {
     autoBackup: true,
   );
 
-  Future<void> saveWorker(Worker worker, {bool fromContact = false}) =>
+  Future<int> saveWorker(Worker worker, {bool fromContact = false}) =>
       _write(const [_BookData.workers], (db) async {
         if (worker.id == 0) {
           if (fromContact) {
@@ -239,15 +239,15 @@ class BookStore extends ChangeNotifier {
               throw const StaffContactAlreadyAdded();
             }
           }
-          await db.insert('workers', worker.toRow());
-        } else {
-          await db.update(
-            'workers',
-            worker.toRow(),
-            where: 'id = ? AND business_id = ?',
-            whereArgs: [worker.id, worker.businessId],
-          );
+          return db.insert('workers', worker.toRow());
         }
+        await db.update(
+          'workers',
+          worker.toRow(),
+          where: 'id = ? AND business_id = ?',
+          whereArgs: [worker.id, worker.businessId],
+        );
+        return worker.id;
       }, autoBackup: true);
 
   Future<void> removeWorker(Worker worker) => _write(
